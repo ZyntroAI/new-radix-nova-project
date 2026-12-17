@@ -66,9 +66,17 @@ const providers: Record<string, ProviderConfig> = {
 // ──────────────────────────────────────
 // 🔧 Internal Helpers
 // ──────────────────────────────────────
-function parseModelString(model: AIModel) {
-  const [provider, ...modelParts] = model.split('/');
-  return { provider, modelId: modelParts.join('/') };
+function getModelDescriptor(model: AIModel): { provider: 'openai' | 'anthropic' | 'google'; modelId: string } {
+  switch (model) {
+    case 'openai/gpt-4o':
+      return { provider: 'openai', modelId: 'gpt-4o' };
+    case 'openai/gpt-4o-mini':
+      return { provider: 'openai', modelId: 'gpt-4o-mini' };
+    case 'anthropic/claude-3-5-sonnet':
+      return { provider: 'anthropic', modelId: 'claude-3-5-sonnet' };
+    case 'google/gemini-2.0-flash':
+      return { provider: 'google', modelId: 'gemini-2.0-flash' };
+  }
 }
 
 function assertValidModel(model: string): asserts model is AIModel {
@@ -195,19 +203,21 @@ export async function* chatStream(
   const maxTokens = options.maxTokens ?? 1024;
 
   const config = getProvider(model);
-  const { provider, modelId } = parseModelString(model);
+  const { provider, modelId } = getModelDescriptor(model);
 
   let url: string, body: any, headers: Record<string, string>;
 
   if (provider === 'openai') {
-    url = `${config.baseUrl}/chat/completions`;
+    const endpoint = new URL('/v1/chat/completions', 'https://api.openai.com');
+    url = endpoint.toString();
     headers = {
       'Authorization': `Bearer ${config.apiKey}`,
       'Content-Type': 'application/json',
     };
     body = { model: modelId, messages, temperature, max_tokens: maxTokens, stream: true };
   } else if (provider === 'anthropic') {
-    url = `${config.baseUrl}/messages`;
+    const endpoint = new URL('/v1/messages', 'https://api.anthropic.com');
+    url = endpoint.toString();
     headers = {
       'x-api-key': config.apiKey,
       'anthropic-version': '2023-06-01',
@@ -224,7 +234,11 @@ export async function* chatStream(
       stream: true,
     };
   } else if (provider === 'google') {
-    url = `${config.baseUrl}/models/${modelId}:streamGenerateContent?key=${config.apiKey}&alt=sse`;
+    const endpoint = new URL('/v1beta/', 'https://generativelanguage.googleapis.com');
+    endpoint.pathname += `models/${encodeURIComponent(modelId)}:streamGenerateContent`;
+    endpoint.searchParams.set('key', config.apiKey);
+    endpoint.searchParams.set('alt', 'sse');
+    url = endpoint.toString();
     headers = { 'Content-Type': 'application/json' };
     body = {
       contents: messages.map(m => ({
